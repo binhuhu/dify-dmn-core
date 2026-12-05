@@ -1,0 +1,27 @@
+[project]
+name = "dify-dmn-core-plugin"
+version = "1.0.0"
+description = "Pure enterprise DMN 1.0.0 policy engine over Dify native KVBundleStore"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "dify-plugin==0.10.2",
+    "httpx==0.28.1",
+    "jsonschema==4.26.0",
+    "rfc8785==0.1.4",
+]
+
+[dependency-groups]
+dev = ["pytest==9.0.2", "jsonschema==4.26.0", "ruff==0.15.7"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+# 0.5.46: chain_limits.py is the main-chain contract's generated file, copied byte for byte (tests/test_v0546_candidate_filter.py)
+extend-exclude = ["dmn_client/chain_limits.py"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

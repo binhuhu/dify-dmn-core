@@ -1,0 +1,45 @@
+version: 1.0.0
+type: plugin
+author: brianhu
+name: dmn_core
+label:
+  en_US: DMN Core Policy Engine
+  zh_Hans: DMN 策略引擎
+description:
+  en_US: >-
+    Pure enterprise DMN policy engine over Dify native storage (1 GiB):
+    preserves 5-table v2 (search.info -> info.fact -> fact.feature -> feature.reality -> reality.strategy),
+    v1 decision tables/sets, and route tables with FEEL info-to-fact calculations, multi-turn interactive pause/resume,
+    SAT static verification, per-predicate EXPLAIN, atomic bundle cutover, canary routing, and 1-second rollback.
+  zh_Hans: >-
+    纯企业级 DMN 策略引擎 1.0.0（零外部数据库，直跑 Dify 原生 1 GiB 持久化存储）：完整保留原生五段 v2 方案表、
+    v1 决策表/集与路由表结构，内置 FEEL 原值→事实计算、search.info 用户交互暂停/续跑、SAT 静态验证、
+    逐谓词 EXPLAIN、原子快照发版、灰度切流与 1 秒回滚。纯数据关系表彻底解耦至 brianhu/data_catalog。
+icon: icon.svg
+resource:
+  memory: 268435456
+  permission:
+    endpoint:
+      enabled: false
+    app:
+      enabled: false
+    storage:
+      enabled: true
+      size: 1073741824
+plugins:
+  tools:
+  - provider/dmn_core.yaml
+meta:
+  version: 0.0.1
+  arch:
+  - amd64
+  - arm64
+  runner:
+    language: python
+    version: '3.12'
+    entrypoint: main
+created_at: '2026-12-05T00:00:00Z'
+privacy: PRIVACY.md
+repo: https://github.com/binhuhu/dify-dmn-core
+tags:
+- utilities
