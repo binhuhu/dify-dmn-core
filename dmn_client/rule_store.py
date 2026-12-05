@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import re
 import threading
@@ -120,6 +121,22 @@ def canary_bucket(split_key: str, bundle_id: str) -> int:
     return int.from_bytes(h[:8], "big") % 100
 
 
+HISTORY_CHANGED_TABLES_CAP = 50
+
+
+def _history_changed(diff: dict[str, Any]) -> dict[str, Any]:
+    """History ring entries keep at most 50 changed table names (+ total count) so the single history key stays small
+    even after bulk migrations; the full diff remains reconstructible from the two immutable bundle manifests."""
+    names = [x["name"] for x in diff["added"] + diff["removed"] + diff["modified"]]
+    out: dict[str, Any] = {
+        "changed_tables": names[:HISTORY_CHANGED_TABLES_CAP],
+        "changed_count": len(names),
+    }
+    if len(names) > HISTORY_CHANGED_TABLES_CAP:
+        out["changed_tables_truncated"] = True
+    return out
+
+
 class RuleStore(Protocol):
     """Pluggable storage backend protocol (KVBundleStore by default; HttpRegistryStore drop-in ready)."""
 
@@ -161,24 +178,75 @@ class RuleStore(Protocol):
         channel: str = "STABLE",
         actor: str = "system",
         reason: str = "",
+        expected_seq: int | None = None,
+        share_pct: int | None = None,
     ) -> dict[str, Any]: ...
 
 
+_ANON_SCOPE_SEQ = itertools.count(1)
+
+
+def _storage_scope(storage: Any) -> str:
+    """Derive a stable cache scope across per-request dify_plugin Storage wrappers while isolating mocks."""
+    tid = getattr(storage, "tenant_id", None)
+    if isinstance(tid, str) and tid.strip():
+        return f"tenant:{tid.strip()}"
+    session = getattr(storage, "session", None)
+    if session is not None:
+        stid = getattr(session, "tenant_id", None)
+        if isinstance(stid, str) and stid.strip():
+            return f"tenant:{stid.strip()}"
+        ctx = getattr(session, "context", None)
+        ctid = ctx.get("tenant_id") if isinstance(ctx, dict) else getattr(ctx, "tenant_id", None)
+        if isinstance(ctid, str) and ctid.strip():
+            return f"tenant:{ctid.strip()}"
+        if type(storage).__module__.startswith("dify_plugin"):
+            sid = str(getattr(session, "session_id", "") or "").strip()
+            reader = getattr(session, "reader", None)
+            if sid and reader is not None:
+                return f"daemon:{id(reader)}"
+            daemon_url = str(getattr(session, "dify_plugin_daemon_url", "") or "").strip()
+            if sid and daemon_url:
+                return f"daemon:{daemon_url}"
+    tok = getattr(storage, "_kv_scope_token", None)
+    if isinstance(tok, str) and tok:
+        return tok
+    tok = f"mem:{next(_ANON_SCOPE_SEQ)}"
+    try:
+        setattr(storage, "_kv_scope_token", tok)
+        return tok
+    except Exception:
+        return f"mem:{id(storage)}"
+
+
 class _TwoTierCache:
-    """Process-local immutable object LRU cache (<=48 MiB) + short-TTL pointer cache."""
+    """Process-local immutable object LRU cache (<=48 MiB) + bounded short-TTL pointer cache."""
 
     def __init__(
-        self, max_bytes: int = LRU_MAX_BYTES, pointer_ttl: float = POINTER_TTL_SECONDS
+        self,
+        max_bytes: int = LRU_MAX_BYTES,
+        pointer_ttl: float = POINTER_TTL_SECONDS,
+        *,
+        max_pointers: int = 256,
+        max_bundles_soft: int = 8,
     ) -> None:
         self._lock = threading.RLock()
         self._max_bytes = max_bytes
         self._pointer_ttl = pointer_ttl
-        self._objects: OrderedDict[str, tuple[dict[str, Any], int]] = OrderedDict()
-        self._bundles: OrderedDict[tuple[int, str], tuple[dict[str, Any], int]] = OrderedDict()
-        self._pointers: dict[tuple[int, str], tuple[dict[str, Any] | None, float]] = {}
+        self._max_pointers = max_pointers
+        self._max_bundles_soft = max_bundles_soft
+        self._tick = 0
+        self._objects: OrderedDict[str, tuple[dict[str, Any], int, int]] = OrderedDict()
+        self._bundles: OrderedDict[tuple[str, str], tuple[dict[str, Any], int, int]] = OrderedDict()
+        self._pointers: OrderedDict[tuple[str, str], tuple[dict[str, Any] | None, float]] = (
+            OrderedDict()
+        )
         self._bytes = 0
+        self._bundle_bytes = 0
         self.object_hits = 0
         self.object_misses = 0
+        self.bundle_hits = 0
+        self.bundle_misses = 0
         self.pointer_hits = 0
         self.pointer_misses = 0
 
@@ -188,6 +256,8 @@ class _TwoTierCache:
             if hit is None:
                 self.object_misses += 1
                 return None
+            self._tick += 1
+            self._objects[sha256] = (hit[0], hit[1], self._tick)
             self._objects.move_to_end(sha256)
             self.object_hits += 1
             return deepcopy(hit[0])
@@ -199,74 +269,146 @@ class _TwoTierCache:
             prev = self._objects.pop(sha256, None)
             if prev is not None:
                 self._bytes -= prev[1]
-            self._objects[sha256] = (deepcopy(doc), size)
+            self._tick += 1
+            self._objects[sha256] = (deepcopy(doc), size, self._tick)
             self._bytes += size
             self._evict()
 
-    def get_bundle(self, storage_key: int, bundle_id: str) -> dict[str, Any] | None:
+    def remove_object(self, sha256: str) -> None:
         with self._lock:
-            hit = self._bundles.get((storage_key, bundle_id))
+            prev = self._objects.pop(sha256, None)
+            if prev is not None:
+                self._bytes -= prev[1]
+
+    def get_bundle(
+        self,
+        storage_key: str | int,
+        bundle_id: str,
+        *,
+        manifest_sha256: str | None = None,
+    ) -> dict[str, Any] | None:
+        skey = (str(storage_key), bundle_id)
+        with self._lock:
+            hit = self._bundles.get(skey)
             if hit is None:
+                self.bundle_misses += 1
                 return None
-            self._bundles.move_to_end((storage_key, bundle_id))
+            if manifest_sha256 and hit[0].get("bundle_sha256") != manifest_sha256:
+                self._bundles.pop(skey, None)
+                self._bytes -= hit[1]
+                self._bundle_bytes -= hit[1]
+                self.bundle_misses += 1
+                return None
+            self._tick += 1
+            self._bundles[skey] = (hit[0], hit[1], self._tick)
+            self._bundles.move_to_end(skey)
+            self.bundle_hits += 1
             return deepcopy(hit[0])
 
     def put_bundle(
-        self, storage_key: int, bundle_id: str, manifest: dict[str, Any], size: int
+        self, storage_key: str | int, bundle_id: str, manifest: dict[str, Any], size: int
     ) -> None:
         if size > self._max_bytes:
             return
+        skey = (str(storage_key), bundle_id)
         with self._lock:
-            prev = self._bundles.pop((storage_key, bundle_id), None)
+            prev = self._bundles.pop(skey, None)
             if prev is not None:
                 self._bytes -= prev[1]
-            self._bundles[(storage_key, bundle_id)] = (deepcopy(manifest), size)
+                self._bundle_bytes -= prev[1]
+            self._tick += 1
+            self._bundles[skey] = (deepcopy(manifest), size, self._tick)
             self._bytes += size
+            self._bundle_bytes += size
             self._evict()
 
-    def get_pointer(self, storage_key: int, channel: str) -> tuple[bool, dict[str, Any] | None]:
-        now = time.monotonic()
+    def remove_bundle(self, storage_key: str | int, bundle_id: str) -> None:
+        skey = (str(storage_key), bundle_id)
         with self._lock:
-            item = self._pointers.get((storage_key, channel))
+            prev = self._bundles.pop(skey, None)
+            if prev is not None:
+                self._bytes -= prev[1]
+                self._bundle_bytes -= prev[1]
+
+    def _prune_pointers(self, now: float | None = None) -> None:
+        ts = time.monotonic() if now is None else now
+        expired = [k for k, (_, exp) in self._pointers.items() if ts >= exp]
+        for k in expired:
+            self._pointers.pop(k, None)
+        while len(self._pointers) > self._max_pointers:
+            self._pointers.popitem(last=False)
+
+    def get_pointer(
+        self, storage_key: str | int, channel: str
+    ) -> tuple[bool, dict[str, Any] | None]:
+        now = time.monotonic()
+        pkey = (str(storage_key), channel)
+        with self._lock:
+            item = self._pointers.get(pkey)
             if item is None or now >= item[1]:
+                if item is not None:
+                    self._pointers.pop(pkey, None)
                 self.pointer_misses += 1
                 return False, None
+            self._pointers.move_to_end(pkey)
             self.pointer_hits += 1
             return True, deepcopy(item[0])
 
-    def set_pointer(self, storage_key: int, channel: str, ptr: dict[str, Any] | None) -> None:
+    def set_pointer(self, storage_key: str | int, channel: str, ptr: dict[str, Any] | None) -> None:
+        now = time.monotonic()
+        pkey = (str(storage_key), channel)
         with self._lock:
-            self._pointers[(storage_key, channel)] = (
-                deepcopy(ptr),
-                time.monotonic() + self._pointer_ttl,
-            )
+            self._prune_pointers(now)
+            self._pointers.pop(pkey, None)
+            self._pointers[pkey] = (deepcopy(ptr), now + self._pointer_ttl)
+            while len(self._pointers) > self._max_pointers:
+                self._pointers.popitem(last=False)
 
-    def invalidate_pointer(self, storage_key: int, channel: str | None = None) -> None:
+    def invalidate_pointer(self, storage_key: str | int, channel: str | None = None) -> None:
+        sscope = str(storage_key)
         with self._lock:
             if channel is None:
-                for k in [k for k in self._pointers if k[0] == storage_key]:
+                for k in [k for k in self._pointers if k[0] == sscope]:
                     self._pointers.pop(k, None)
             else:
-                self._pointers.pop((storage_key, channel), None)
+                self._pointers.pop((sscope, channel), None)
 
     def _evict(self) -> None:
+        self._prune_pointers()
         while self._bytes > self._max_bytes and (self._objects or self._bundles):
-            if self._objects:
-                _, (_, sz) = self._objects.popitem(last=False)
-                self._bytes -= sz
+            evict_bundle = False
+            if not self._objects:
+                evict_bundle = True
             elif self._bundles:
-                _, (_, sz) = self._bundles.popitem(last=False)
+                if len(self._bundles) > self._max_bundles_soft or self._bundle_bytes > (
+                    self._max_bytes // 4
+                ):
+                    evict_bundle = True
+                else:
+                    oldest_obj_tick = next(iter(self._objects.values()))[2]
+                    oldest_bnd_tick = next(iter(self._bundles.values()))[2]
+                    evict_bundle = oldest_bnd_tick < oldest_obj_tick
+            if evict_bundle:
+                _, (_, sz, _) = self._bundles.popitem(last=False)
+                self._bytes -= sz
+                self._bundle_bytes -= sz
+            else:
+                _, (_, sz, _) = self._objects.popitem(last=False)
                 self._bytes -= sz
 
     def stats(self) -> dict[str, int]:
         with self._lock:
+            self._prune_pointers()
             return {
                 "object_hits": self.object_hits,
                 "object_misses": self.object_misses,
+                "bundle_hits": self.bundle_hits,
+                "bundle_misses": self.bundle_misses,
                 "pointer_hits": self.pointer_hits,
                 "pointer_misses": self.pointer_misses,
                 "cached_objects": len(self._objects),
                 "cached_bundles": len(self._bundles),
+                "cached_pointers": len(self._pointers),
                 "cached_bytes": self._bytes,
             }
 
@@ -276,6 +418,8 @@ class _TwoTierCache:
             self._bundles.clear()
             self._pointers.clear()
             self._bytes = 0
+            self._bundle_bytes = 0
+            self._tick = 0
 
 
 _PROCESS_CACHE = _TwoTierCache()
@@ -300,7 +444,7 @@ class KVBundleStore:
         )
         self.storage = storage
         self.cache = cache if cache is not None else _PROCESS_CACHE
-        self._storage_id = id(storage)
+        self._storage_id = _storage_scope(storage)
         self._legacy_loader = legacy_loader
 
     # ---- low-level KV helpers ----
@@ -449,13 +593,15 @@ class KVBundleStore:
 
     # ---- Layer 2: Immutable Release Bundle Manifests ----
 
-    def get_bundle(self, bundle_id: str) -> dict[str, Any] | None:
+    def get_bundle(
+        self, bundle_id: str, *, expected_sha256: str | None = None
+    ) -> dict[str, Any] | None:
         _require(
             isinstance(bundle_id, str) and bool(BUNDLE_ID_RE.match(bundle_id)),
             "INVALID_BUNDLE_ID",
             f"Invalid bundle_id: {bundle_id!r}.",
         )
-        cached = self.cache.get_bundle(self._storage_id, bundle_id)
+        cached = self.cache.get_bundle(self._storage_id, bundle_id, manifest_sha256=expected_sha256)
         if cached is not None:
             return cached
         raw = self._kv_get_bytes(BUNDLE_PREFIX + bundle_id)
@@ -528,6 +674,12 @@ class KVBundleStore:
     def _append_history(self, entry: dict[str, Any]) -> None:
         data = self._kv_get_json(HISTORY_KEY)
         hist = list(data) if isinstance(data, list) else []
+        for h in hist:
+            names = h.get("changed_tables") if isinstance(h, dict) else None
+            if isinstance(names, list) and len(names) > HISTORY_CHANGED_TABLES_CAP:
+                h["changed_count"] = h.get("changed_count", len(names))
+                h["changed_tables"] = names[:HISTORY_CHANGED_TABLES_CAP]
+                h["changed_tables_truncated"] = True
         hist.append(entry)
         if len(hist) > MAX_HISTORY:
             hist = hist[-MAX_HISTORY:]
@@ -825,8 +977,11 @@ class KVBundleStore:
             _require(bool(puts or deletes), "DRAFT_EMPTY", "Draft has no changes to publish.")
 
             ptr = self.get_pointer(ch, fresh=True)
-            cur_seq = int(ptr["seq"]) if ptr else 0
-            cur_bundle_id = ptr["bundle_id"] if ptr else None
+            # CANARY 候选永远基于当前 STABLE 全量清单叠加草稿（否则灰度包只含草稿那几张表，其余表在灰度流量上读不到）
+            base_ptr = self.get_pointer("STABLE", fresh=True) if ch == "CANARY" else ptr
+            cur_seq = int(base_ptr["seq"]) if base_ptr else 0
+            cur_bundle_id = base_ptr["bundle_id"] if base_ptr else None
+            seq_floor = max(cur_seq, int(ptr["seq"]) if (ch == "CANARY" and ptr) else 0)
             if expected_seq is not None:
                 _require(
                     cur_seq == expected_seq,
@@ -916,7 +1071,7 @@ class KVBundleStore:
                     detail={"validation": validation_report},
                 )
 
-            next_seq = cur_seq + 1
+            next_seq = seq_floor + 1
             now = utc_now()
             core_manifest = {
                 "schema": SCHEMA_MANIFEST,
@@ -966,9 +1121,7 @@ class KVBundleStore:
                     "actor": aid,
                     "at": now,
                     "summary": manifest["summary"],
-                    "changed_tables": [
-                        x["name"] for x in diff["added"] + diff["removed"] + diff["modified"]
-                    ],
+                    **_history_changed(diff),
                 }
             )
             self._kv_delete(DRAFT_PREFIX + aid)
@@ -1043,9 +1196,19 @@ class KVBundleStore:
         channel: str = "STABLE",
         actor: str = "system",
         reason: str = "",
+        expected_seq: int | None = None,
+        share_pct: int | None = None,
     ) -> dict[str, Any]:
         ch = self._valid_channel(channel)
         aid = self._valid_author(actor)
+        if share_pct is not None:
+            _require(
+                isinstance(share_pct, int)
+                and not isinstance(share_pct, bool)
+                and 0 <= share_pct <= 100,
+                "INVALID_CANARY_SHARE",
+                "share_pct must be an integer 0..100.",
+            )
         with _WRITE_LOCK:
             target = self.get_bundle(target_bundle_id)
             _require(
@@ -1070,9 +1233,21 @@ class KVBundleStore:
             cur = self.get_pointer(ch, fresh=True)
             cur_seq = int(cur["seq"]) if cur else 0
             prev_bundle_id = cur["bundle_id"] if cur else None
+            if expected_seq is not None:
+                _require(
+                    cur_seq == expected_seq,
+                    "BUNDLE_SEQ_STALE",
+                    f"Channel {ch} is at seq {cur_seq}, expected {expected_seq}.",
+                    status_code=409,
+                    detail={
+                        "current_seq": cur_seq,
+                        "expected_seq": expected_seq,
+                        "current_bundle_id": prev_bundle_id,
+                    },
+                )
             next_seq = cur_seq + 1
             now = utc_now()
-            ptr = {
+            ptr: dict[str, Any] = {
                 "channel": ch,
                 "seq": next_seq,
                 "bundle_id": target_bundle_id,
@@ -1082,6 +1257,15 @@ class KVBundleStore:
                 "actor": aid,
                 "summary": f"ROLLBACK -> {target_bundle_id}: {str(reason or '')[:140]}",
             }
+            if ch == "CANARY":
+                if share_pct is not None:
+                    ptr["share_pct"] = share_pct
+                    ptr["split_field"] = str((cur or {}).get("split_field", "session_id"))
+                    ptr["scene_whitelist"] = list((cur or {}).get("scene_whitelist") or [])
+                elif cur is not None:
+                    ptr["share_pct"] = int(cur.get("share_pct", 0))
+                    ptr["split_field"] = str(cur.get("split_field", "session_id"))
+                    ptr["scene_whitelist"] = list(cur.get("scene_whitelist") or [])
             self._set_pointer(ch, ptr)
             self._append_history(
                 {
@@ -1146,7 +1330,11 @@ class KVBundleStore:
                 status_code=404,
             )
             ptr = self.get_pointer("STABLE", fresh=fresh)
-            manifest = self.get_bundle(ptr["bundle_id"]) if ptr else None
+            manifest = (
+                self.get_bundle(ptr["bundle_id"], expected_sha256=ptr.get("bundle_sha256"))
+                if ptr
+                else None
+            )
             return {
                 "channel": "DRAFT",
                 "bundle_id": manifest["bundle_id"] if manifest else None,
@@ -1160,7 +1348,7 @@ class KVBundleStore:
             _require(
                 cptr is not None, "CANARY_NOT_SET", "CANARY pointer is not active.", status_code=404
             )
-            manifest = self.get_bundle(cptr["bundle_id"])
+            manifest = self.get_bundle(cptr["bundle_id"], expected_sha256=cptr.get("bundle_sha256"))
             _require(
                 manifest is not None,
                 "BUNDLE_NOT_FOUND",
@@ -1181,7 +1369,9 @@ class KVBundleStore:
                 if (not wl or (scene_id and scene_id in wl)) and canary_bucket(
                     str(split_key), cptr["bundle_id"]
                 ) < int(cptr["share_pct"]):
-                    manifest = self.get_bundle(cptr["bundle_id"])
+                    manifest = self.get_bundle(
+                        cptr["bundle_id"], expected_sha256=cptr.get("bundle_sha256")
+                    )
                     if manifest is not None:
                         return {
                             "channel": "CANARY",
@@ -1193,7 +1383,7 @@ class KVBundleStore:
         ptr = self.get_pointer("STABLE", fresh=fresh)
         if ptr is None:
             return {"channel": "STABLE", "bundle_id": None, "manifest": None, "draft": None}
-        manifest = self.get_bundle(ptr["bundle_id"])
+        manifest = self.get_bundle(ptr["bundle_id"], expected_sha256=ptr.get("bundle_sha256"))
         _require(
             manifest is not None,
             "BUNDLE_NOT_FOUND",
@@ -1383,6 +1573,7 @@ class KVBundleStore:
         channel: str = "STABLE",
         actor: str = "backup-restore",
         summary: str = "",
+        share_pct: int | None = None,
     ) -> dict[str, Any]:
         _require(
             isinstance(export_doc, dict) and export_doc.get("schema") == SCHEMA_EXPORT,
@@ -1398,6 +1589,14 @@ class KVBundleStore:
             "INVALID_EXPORT",
             "Export must contain manifest and objects.",
         )
+        if share_pct is not None:
+            _require(
+                isinstance(share_pct, int)
+                and not isinstance(share_pct, bool)
+                and 0 <= share_pct <= 100,
+                "INVALID_CANARY_SHARE",
+                "share_pct must be an integer 0..100.",
+            )
         aid = self._valid_author(actor)
         ch = self._valid_channel(channel)
         with _WRITE_LOCK:
@@ -1437,19 +1636,26 @@ class KVBundleStore:
             new_id = f"bnd_{next_seq:06d}_{bsha[:8]}"
             new_manifest = {**core_manifest, "bundle_id": new_id, "bundle_sha256": bsha}
             self._put_bundle(new_manifest)
-            self._set_pointer(
-                ch,
-                {
-                    "channel": ch,
-                    "seq": next_seq,
-                    "bundle_id": new_id,
-                    "bundle_sha256": bsha,
-                    "parent_bundle_id": cur["bundle_id"] if cur else None,
-                    "updated_at": now,
-                    "actor": aid,
-                    "summary": new_manifest["summary"],
-                },
-            )
+            next_ptr: dict[str, Any] = {
+                "channel": ch,
+                "seq": next_seq,
+                "bundle_id": new_id,
+                "bundle_sha256": bsha,
+                "parent_bundle_id": cur["bundle_id"] if cur else None,
+                "updated_at": now,
+                "actor": aid,
+                "summary": new_manifest["summary"],
+            }
+            if ch == "CANARY":
+                if share_pct is not None:
+                    next_ptr["share_pct"] = share_pct
+                    next_ptr["split_field"] = str((cur or {}).get("split_field", "session_id"))
+                    next_ptr["scene_whitelist"] = list((cur or {}).get("scene_whitelist") or [])
+                elif cur is not None:
+                    next_ptr["share_pct"] = int(cur.get("share_pct", 0))
+                    next_ptr["split_field"] = str(cur.get("split_field", "session_id"))
+                    next_ptr["scene_whitelist"] = list(cur.get("scene_whitelist") or [])
+            self._set_pointer(ch, next_ptr)
             self._append_history(
                 {
                     "action": "IMPORT",
@@ -1550,12 +1756,16 @@ class KVBundleStore:
                 "GC plan changed since preview; re-run gc_plan before applying.",
                 status_code=409,
             )
-            deleted_bundles = sum(
-                1 for bid in plan["reclaim_bundles"] if self._kv_delete(BUNDLE_PREFIX + bid)
-            )
-            deleted_objects = sum(
-                1 for sha in plan["reclaim_objects"] if self._kv_delete(OBJ_PREFIX + sha)
-            )
+            deleted_bundles = 0
+            for bid in plan["reclaim_bundles"]:
+                if self._kv_delete(BUNDLE_PREFIX + bid):
+                    deleted_bundles += 1
+                self.cache.remove_bundle(self._storage_id, bid)
+            deleted_objects = 0
+            for sha in plan["reclaim_objects"]:
+                if self._kv_delete(OBJ_PREFIX + sha):
+                    deleted_objects += 1
+                self.cache.remove_object(sha)
             return {
                 "applied": True,
                 "deleted_bundles": deleted_bundles,

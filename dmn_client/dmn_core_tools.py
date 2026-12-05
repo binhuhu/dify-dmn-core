@@ -586,6 +586,7 @@ def invoke_store_admin(
                         "found": True,
                         "table": asset["name"],
                         "version": int(asset.get("version_seq") or 1),
+                        "sha256": asset["sha256"],
                         "content_sha256": f"sha256:{asset['sha256']}",
                         "bundle_id": asset.get("bundle_id"),
                         "doc": asset["doc"],
@@ -717,11 +718,18 @@ def invoke_store_admin(
                 "PARAM_REQUIRED",
                 "ROLLBACK requires payload_json.target_bundle_id.",
             )
+            expected_seq = params.get("expected_seq")
+            if expected_seq is None or expected_seq == "":
+                expected_seq = payload.get("expected_seq")
+            exp_int = _parse_int(expected_seq, "expected_seq", default=None)
+            rb_share = _parse_int(payload.get("share_pct"), "share_pct", default=None)
             res = store.rollback(
                 target_bid,
                 channel=channel,
                 actor=author_id,
                 reason=str(payload.get("reason") or ""),
+                expected_seq=exp_int,
+                share_pct=rb_share,
             )
             return {"status": "SUCCEEDED", "status_code": 200, "result": res}
         if op == "EXPORT_BUNDLE":
@@ -731,11 +739,13 @@ def invoke_store_admin(
             export_doc = (
                 payload.get("export") if isinstance(payload.get("export"), dict) else payload
             )
+            imp_share = _parse_int(payload.get("share_pct"), "share_pct", default=None)
             res = store.import_bundle(
                 export_doc,
                 channel=channel,
                 actor=author_id,
                 summary=str(payload.get("summary") or ""),
+                share_pct=imp_share,
             )
             return {"status": "SUCCEEDED", "status_code": 200, "result": res}
         if op == "GC_PLAN":
