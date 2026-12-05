@@ -1,7 +1,7 @@
 [project]
 name = "dify-dmn-core-plugin"
-version = "1.0.0"
-description = "Pure enterprise DMN 1.0.0 policy engine over Dify native KVBundleStore"
+version = "1.1.0"
+description = "Pure enterprise DMN 1.1.0 policy engine & HTTP Service Endpoint over Dify native KVBundleStore"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "dify-plugin==0.10.2",
