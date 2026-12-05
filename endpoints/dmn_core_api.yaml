@@ -1,0 +1,132 @@
+settings:
+- name: api_token
+  type: secret-input
+  required: false
+  label:
+    en_US: Optional Read & Evaluation Bearer API Token
+    zh_Hans: 可选读与求值鉴权令牌
+  help:
+    en_US: Optional. If configured, read and evaluation HTTP requests must include Authorization Bearer <api_token> (or <write_api_token>). Leave empty for open internal read/eval access.
+    zh_Hans: 可选：配置后读与求值请求须携带 Authorization Bearer <api_token>（或 <write_api_token>）；留空则内网读与求值免密。
+- name: write_api_token
+  type: secret-input
+  required: false
+  label:
+    en_US: Write, Publish & Rollback Bearer API Token (Required for Mutations)
+    zh_Hans: 写删发布治理鉴权令牌（写入/发布/回滚必填）
+  help:
+    en_US: Required to enable HTTP write & governance endpoints (drafts/put, drafts/delete, drafts/discard, publish, canary, rollback, and write admin ops). Unconfigured write_api_token rejects mutations fail-closed with 403.
+    zh_Hans: 开启 HTTP 写入与发布治理接口必填（草稿增删、原子发布、灰度切流、1 秒回滚及备份恢复均强制校验 Authorization Bearer <write_api_token>；未配置时默认 403 拒绝）。
+- name: maintenance_app_id
+  type: text-input
+  required: false
+  label:
+    en_US: Optional Maintenance App ID
+    zh_Hans: 可选维护应用编号（UUID）
+  help:
+    en_US: Optional lower-case 36-char UUID matching provider credentials for governance ownership alignment.
+    zh_Hans: 可选小写 36 位 UUID，与插件凭据对齐维护应用身份。
+- name: target_app_id
+  type: text-input
+  required: false
+  label:
+    en_US: Optional Target App ID
+    zh_Hans: 可选定位应用编号（TARGET UUID）
+  help:
+    en_US: Optional lower-case 36-char UUID for static owner.app_id validation of target.* / trigger.* / accept.* tables.
+    zh_Hans: 可选小写 36 位 UUID，用于 target.* / trigger.* / accept.* 策略表静态 owner.app_id 校验。
+- name: triage_app_id
+  type: text-input
+  required: false
+  label:
+    en_US: Optional Triage App ID
+    zh_Hans: 可选分诊应用编号（TRIAGE UUID）
+  help:
+    en_US: Optional lower-case 36-char UUID for static owner.app_id validation of triage.* tables.
+    zh_Hans: 可选小写 36 位 UUID，用于 triage.* 策略表静态 owner.app_id 校验。
+endpoints:
+- path: /v1/status
+  method: GET
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/tables
+  method: GET
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/tables/get
+  method: GET
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/bundle
+  method: GET
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/history
+  method: GET
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/evaluate
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/pipeline
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/evaluate-batch
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/validate-explain
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/xml-bridge
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/drafts/put
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/drafts/delete
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/drafts/discard
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/publish
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/canary
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/rollback
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
+- path: /v1/admin
+  method: POST
+  extra:
+    python:
+      source: endpoints/dmn_core_api.py
