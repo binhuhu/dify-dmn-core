@@ -1,7 +1,8 @@
-"""Dual-Token Pure DMN Policy Engine & KVBundleStore Governance HTTP Endpoint for brianhu/dmn_core 1.1.0."""
+"""Dual-Token Pure DMN Policy Engine & KVBundleStore Governance HTTP Endpoint for brianhu/dmn_core 1.1.2."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import hmac
 import json
 from typing import Any
@@ -25,6 +26,8 @@ MAX_BULK_ADMIN_BODY = (
     12 * 1024 * 1024
 )  # 12 MiB for batch drafts/put, publish, import_bundle
 
+# 读口令可用的只读治理操作。整包导出（EXPORT_BUNDLE，含全部策略原文与 AGENT_ONLY 内部口径）、个人草稿与草稿差异、
+# GC 预览属于治理面，一律要求写口令（write_api_token），未列入本集合的操作同样按写操作鉴权（默认拒绝）。
 _READ_ONLY_ADMIN_OPS = frozenset(
     {
         "STATUS",
@@ -32,10 +35,6 @@ _READ_ONLY_ADMIN_OPS = frozenset(
         "GET_BUNDLE",
         "LIST_TABLES",
         "GET_TABLE",
-        "DRAFT_GET",
-        "DIFF",
-        "EXPORT_BUNDLE",
-        "GC_PLAN",
     }
 )
 
@@ -115,6 +114,29 @@ def _write_auth_error(r: Request, settings: dict[str, Any]) -> Response | None:
     return None
 
 
+def _touches_draft(
+    mapping: Mapping[str, Any] | None, nested_payload: Any = None
+) -> bool:
+    if mapping is not None:
+        if str(mapping.get("channel") or "").strip().upper() == "DRAFT":
+            return True
+        if str(mapping.get("author_id") or "").strip():
+            return True
+        if str(mapping.get("draft_author") or "").strip():
+            return True
+    if isinstance(nested_payload, dict):
+        return _touches_draft(nested_payload)
+    if isinstance(nested_payload, str) and nested_payload.strip():
+        try:
+            parsed = json.loads(nested_payload)
+        except ValueError:
+            low = nested_payload.lower()
+            return "draft" in low or "author" in low
+        if isinstance(parsed, dict):
+            return _touches_draft(parsed)
+    return False
+
+
 def _parse_post_body(
     r: Request, max_bytes: int, *, allow_empty: bool = False
 ) -> tuple[dict[str, Any] | None, Response | None]:
@@ -186,7 +208,7 @@ class DmnCoreApiEndpoint(Endpoint):
         path = (r.path or "").rstrip("/")
         storage = self.session.storage
 
-        # 1. GET read routes
+        # 1. GET read routes (any DRAFT / author_id access requires write_api_token)
         if r.method == "GET" and path.endswith(
             (
                 "/v1/status",
@@ -196,7 +218,11 @@ class DmnCoreApiEndpoint(Endpoint):
                 "/v1/history",
             )
         ):
-            if not _read_auth_ok(r, settings):
+            if _touches_draft(r.args):
+                werr = _write_auth_error(r, settings)
+                if werr is not None:
+                    return werr
+            elif not _read_auth_ok(r, settings):
                 return _unauthorized_read()
             if path.endswith("/v1/status"):
                 return _dispatch_resp(invoke_store_admin(storage, {"op": "STATUS"}))
@@ -268,6 +294,10 @@ class DmnCoreApiEndpoint(Endpoint):
             if err is not None:
                 return err
             assert body is not None
+            if _touches_draft(body):
+                werr = _write_auth_error(r, settings)
+                if werr is not None:
+                    return werr
             if path.endswith("/v1/evaluate"):
                 return _dispatch_resp(invoke_evaluate(storage, body))
             if path.endswith("/v1/pipeline"):
@@ -370,20 +400,25 @@ class DmnCoreApiEndpoint(Endpoint):
                         "op": "ROLLBACK",
                         "author_id": body.get("author_id"),
                         "channel": body.get("channel") or "STABLE",
+                        "expected_seq": body.get("expected_seq"),
                         "payload_json": body,
                     },
                     app_id=maint_app,
                 )
             )
 
-        # 4. POST /v1/admin (read-only ops use read auth; write/unknown ops strictly require write_api_token)
+        # 4. POST /v1/admin (read-only ops on non-DRAFT channels use read auth; DRAFT/write/unknown ops strictly require write_api_token)
         if r.method == "POST" and path.endswith("/v1/admin"):
             body, err = _parse_post_body(r, MAX_BULK_ADMIN_BODY)
             if err is not None:
                 return err
             assert body is not None
             op = str(body.get("op") or "STATUS").strip().upper()
-            if op in _READ_ONLY_ADMIN_OPS and op not in _ADMIN_WRITE_OPS:
+            if (
+                op in _READ_ONLY_ADMIN_OPS
+                and op not in _ADMIN_WRITE_OPS
+                and not _touches_draft(body, body.get("payload_json"))
+            ):
                 if not _read_auth_ok(r, settings):
                     return _unauthorized_read()
                 return _dispatch_resp(invoke_store_admin(storage, body))
