@@ -1,0 +1,59 @@
+identity:
+  author: brianhu
+  name: dmn_core
+  label:
+    en_US: DMN Core Policy Engine
+    zh_Hans: DMN 策略引擎 1.0
+  description:
+    en_US: Pure DMN 1.0.0 policy engine (6 tools) over Dify native KVBundleStore. Pure master-data catalogs are decoupled to brianhu/data_catalog.
+    zh_Hans: 纯 DMN 1.0.0 策略引擎（6 个核心工具），基于 Dify 原生 KVBundleStore 原子快照；纯数据关系表已物理拆解至 brianhu/data_catalog。
+  icon: icon.svg
+  tags:
+  - utilities
+credentials_for_provider:
+  maintenance_app_id:
+    type: text-input
+    required: false
+    label:
+      en_US: "Maintenance app ID (optional RBAC lock)"
+      zh_Hans: "维护应用编号（可选写权限锁）"
+    placeholder:
+      en_US: "00000000-0000-4000-8000-000000000000"
+      zh_Hans: "00000000-0000-4000-8000-000000000000"
+    help:
+      en_US: "Optional lower-case 36-char app ID. When set, dmn_store_admin write ops (PUBLISH / CANARY_SET / ROLLBACK / DRAFT_PUT / GC_APPLY) are restricted strictly to this app."
+      zh_Hans: "可选小写 36 位应用编号。配置后仅该应用可执行发布/草稿/灰度/回滚/GC 写操作；留空则允许所有应用调试。"
+  target_app_id:
+    type: text-input
+    required: false
+    label:
+      en_US: "Legacy target.* owner app ID (optional)"
+      zh_Hans: "可选：兼容迁移 target.* 表归属应用号"
+    placeholder:
+      en_US: "00000000-0000-4000-8000-000000000000"
+      zh_Hans: "00000000-0000-4000-8000-000000000000"
+    help:
+      en_US: "Optional. Only needed if migrating legacy target.* v1 policy tables into dmn_core."
+      zh_Hans: "可选。仅在把历史 target.* v1 策略表迁入 dmn_core 时需要填写。"
+  triage_app_id:
+    type: text-input
+    required: false
+    label:
+      en_US: "Legacy triage.* owner app ID (optional)"
+      zh_Hans: "可选：兼容迁移 triage.* 表归属应用号"
+    placeholder:
+      en_US: "00000000-0000-4000-8000-000000000000"
+      zh_Hans: "00000000-0000-4000-8000-000000000000"
+    help:
+      en_US: "Optional. Only needed if migrating legacy triage.* v1 policy tables into dmn_core."
+      zh_Hans: "可选。仅在把历史 triage.* v1 策略表迁入 dmn_core 时需要填写。"
+tools:
+- tools/dmn_evaluate.yaml
+- tools/dmn_pipeline.yaml
+- tools/dmn_evaluate_batch.yaml
+- tools/dmn_validate_explain.yaml
+- tools/dmn_xml_bridge.yaml
+- tools/dmn_store_admin.yaml
+extra:
+  python:
+    source: provider/dmn_core.py
