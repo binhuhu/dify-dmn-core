@@ -1,0 +1,167 @@
+identity:
+  name: dmn_store_admin
+  author: brianhu
+  label:
+    en_US: DMN Store Admin
+    zh_Hans: DMN 策略包治理管理
+description:
+  human:
+    en_US: Controlled KVBundleStore governance for pure DMN policies — per-author isolated drafts, structural diff, 4-step SAT-gated atomic publish with optimistic concurrency, deterministic CANARY traffic splitting, 1-second rollback, backup export/import, and two-phase GC. Every parameter is form-locked (never LLM-exposed).
+    zh_Hans: 受控的纯策略原子快照治理工具：个人隔离草稿、结构化 Diff、带 SAT 门禁与乐观并发的四步原子发布、灰度切流、1 秒回滚、离线备份导出/导入及两阶段 GC。全部参数锁定为 form 配置，不暴露给 LLM。
+  llm: Controlled governance tool for KVBundleStore drafts, atomic bundle publishing, canary routing, rollback, backup export/import, and GC.
+parameters:
+- name: op
+  type: select
+  required: true
+  default: STATUS
+  form: form
+  label:
+    en_US: Governance operation
+    zh_Hans: 治理操作
+  human_description:
+    en_US: Select the governance operation to execute on KVBundleStore. Write ops enforce maintenance_app_id when configured.
+    zh_Hans: 选择要在 KVBundleStore 上执行的治理操作；配置了 maintenance_app_id 时写操作严格校验维护应用身份。
+  llm_description: Governance operation fixed in workflow configuration.
+  options:
+  - value: STATUS
+    label:
+      en_US: STATUS (Pointers & Cache Stats)
+      zh_Hans: STATUS（通道状态与缓存统计）
+  - value: HISTORY
+    label:
+      en_US: HISTORY (Release Log)
+      zh_Hans: HISTORY（发布与回滚历史）
+  - value: GET_BUNDLE
+    label:
+      en_US: GET_BUNDLE (Read Manifest)
+      zh_Hans: GET_BUNDLE（读取快照包清单）
+  - value: GET_TABLE
+    label:
+      en_US: GET_TABLE (Read Policy Table)
+      zh_Hans: GET_TABLE（读取单张策略表）
+  - value: DRAFT_GET
+    label:
+      en_US: DRAFT_GET (Inspect Author Draft)
+      zh_Hans: DRAFT_GET（查看个人草稿）
+  - value: DRAFT_PUT
+    label:
+      en_US: DRAFT_PUT (Stage Policy in Draft)
+      zh_Hans: DRAFT_PUT（写入策略表到个人草稿）
+  - value: DRAFT_DELETE
+    label:
+      en_US: DRAFT_DELETE (Mark Delete in Draft)
+      zh_Hans: DRAFT_DELETE（草稿中标记删除表）
+  - value: DRAFT_DISCARD
+    label:
+      en_US: DRAFT_DISCARD (Discard Draft)
+      zh_Hans: DRAFT_DISCARD（丢弃个人草稿）
+  - value: DIFF
+    label:
+      en_US: DIFF (Draft vs STABLE / Bundle Diff)
+      zh_Hans: DIFF（草稿或快照包对比）
+  - value: PUBLISH
+    label:
+      en_US: PUBLISH (SAT-Gated Atomic Release)
+      zh_Hans: PUBLISH（SAT 门禁原子发布）
+  - value: CANARY_SET
+    label:
+      en_US: CANARY_SET (Configure Canary Split)
+      zh_Hans: CANARY_SET（配置灰度比例与白名单）
+  - value: ROLLBACK
+    label:
+      en_US: ROLLBACK (1-Second Pointer Rollback)
+      zh_Hans: ROLLBACK（1 秒原子回滚）
+  - value: EXPORT_BUNDLE
+    label:
+      en_US: EXPORT_BUNDLE (Offline Backup Snapshot)
+      zh_Hans: EXPORT_BUNDLE（导出全量备份包）
+  - value: IMPORT_BUNDLE
+    label:
+      en_US: IMPORT_BUNDLE (Restore From Backup)
+      zh_Hans: IMPORT_BUNDLE（从备份包恢复）
+  - value: MIGRATE_LEGACY
+    label:
+      en_US: MIGRATE_LEGACY (Import Legacy Policies)
+      zh_Hans: MIGRATE_LEGACY（迁移历史纯策略表）
+  - value: GC_PLAN
+    label:
+      en_US: GC_PLAN (Preview Reclaimable Objects)
+      zh_Hans: GC_PLAN（GC 回收预览）
+  - value: GC_APPLY
+    label:
+      en_US: GC_APPLY (Execute Confirmed GC Plan)
+      zh_Hans: GC_APPLY（执行已确认的 GC 计划）
+- name: channel
+  type: select
+  required: true
+  default: STABLE
+  form: form
+  label:
+    en_US: Target channel
+    zh_Hans: 目标通道
+  human_description:
+    en_US: Target release channel (STABLE, CANARY, or DRAFT for GET_TABLE).
+    zh_Hans: 目标通道（STABLE / CANARY；GET_TABLE 时支持 DRAFT）。
+  llm_description: Target channel.
+  options:
+  - value: STABLE
+    label:
+      en_US: STABLE
+      zh_Hans: STABLE（正式稳定版）
+  - value: CANARY
+    label:
+      en_US: CANARY
+      zh_Hans: CANARY（灰度版）
+  - value: DRAFT
+    label:
+      en_US: DRAFT
+      zh_Hans: DRAFT（个人草稿）
+- name: author_id
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Author / Actor ID
+    zh_Hans: 作者 / 操作人 ID
+  human_description:
+    en_US: Author identifier isolating drafts and recorded in release audit history.
+    zh_Hans: 隔离草稿并写入发布审计日志的操作人标识（如邮箱前缀或工号）。
+  llm_description: Actor identifier.
+- name: expected_seq
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Expected sequence (CAS)
+    zh_Hans: 期望发布序号（乐观锁）
+  human_description:
+    en_US: Optional integer sequence guard for PUBLISH; returns 409 BUNDLE_SEQ_STALE if channel advanced.
+    zh_Hans: PUBLISH 可选整数序号乐观锁；通道已前进时返回 409 BUNDLE_SEQ_STALE。
+  llm_description: Optional expected channel sequence number.
+- name: payload_json
+  type: any
+  required: false
+  form: form
+  label:
+    en_US: Operation payload JSON
+    zh_Hans: 操作载荷 JSON
+  human_description:
+    en_US: JSON object payload matching op (e.g. {name, doc, kind} for DRAFT_PUT; {summary, reference_snapshot} for PUBLISH; {target_bundle_id, reason} for ROLLBACK; {bundle_id, share_pct, scene_whitelist} for CANARY_SET; {plan_sha256} for GC_APPLY).
+    zh_Hans: 与操作对应的 JSON 载荷（DRAFT_PUT 传 {name, doc, kind}；PUBLISH 传 {summary, reference_snapshot?}；ROLLBACK 传 {target_bundle_id, reason}；CANARY_SET 传 {bundle_id, share_pct, scene_whitelist?}；GC_APPLY 传 {plan_sha256}）。
+  llm_description: Operation payload JSON object.
+output_schema:
+  type: object
+  properties:
+    results:
+      type: object
+    status_code:
+      type: number
+    result_json:
+      type: string
+  required:
+  - results
+  - status_code
+  - result_json
+extra:
+  python:
+    source: tools/dmn_store_admin.py

@@ -1,0 +1,142 @@
+identity:
+  name: dmn_xml_bridge
+  author: brianhu
+  label:
+    en_US: DMN XML Bridge
+    zh_Hans: DMN XML 双向桥接
+description:
+  human:
+    en_US: Import OMG DMN 1.3/1.5 XML into native DMN JSON or export a native policy table (inline JSON or directly by table_name from KVBundleStore) to standard OMG DMN XML.
+    zh_Hans: 将标准 OMG DMN 1.3/1.5 XML 转为原生策略表 JSON，或直接按 table_name 从 KVBundleStore 导出标准 DMN XML。
+  llm: Convert between OMG DMN XML and native DMN policy JSON (supports direct export by stored table_name).
+parameters:
+- name: direction
+  type: select
+  required: true
+  default: export
+  form: form
+  label:
+    en_US: Conversion direction
+    zh_Hans: 转换方向
+  human_description:
+    en_US: import converts DMN XML -> native JSON; export converts native JSON (or stored table_name) -> OMG DMN XML.
+    zh_Hans: import 将 DMN XML 转为原生 JSON；export 将原生 JSON（或按表名读取的存储表）导出为 OMG DMN XML。
+  llm_description: import or export.
+  options:
+  - value: export
+    label:
+      en_US: export (Native JSON -> OMG DMN XML)
+      zh_Hans: export（原生 JSON 导出为 OMG DMN XML）
+  - value: import
+    label:
+      en_US: import (OMG DMN XML -> Native JSON)
+      zh_Hans: import（OMG DMN XML 导入为原生 JSON）
+- name: dmn_xml
+  type: string
+  required: false
+  form: llm
+  label:
+    en_US: DMN XML text
+    zh_Hans: DMN XML 原文
+  human_description:
+    en_US: Required when direction=import.
+    zh_Hans: direction=import 时必填。
+  llm_description: OMG DMN XML document text.
+- name: model_json
+  type: any
+  required: false
+  form: llm
+  label:
+    en_US: Native policy JSON
+    zh_Hans: 原生策略 JSON
+  human_description:
+    en_US: Native policy JSON document when direction=export (optional if table_name is provided).
+    zh_Hans: direction=export 时的原生策略表 JSON（填了 table_name 时可留空）。
+  llm_description: Native policy JSON document to export.
+- name: table_name
+  type: string
+  required: false
+  form: llm
+  label:
+    en_US: Stored policy table name
+    zh_Hans: 存储策略表名
+  human_description:
+    en_US: Optional stored table name in KVBundleStore to export directly to DMN XML without passing model_json.
+    zh_Hans: 可选：直接按 KVBundleStore 中的策略表名导出 DMN XML，无需手工贴 JSON。
+  llm_description: Optional stored table name to export directly.
+- name: channel
+  type: select
+  required: true
+  default: STABLE
+  form: form
+  label:
+    en_US: Release channel
+    zh_Hans: 发布通道
+  human_description:
+    en_US: Channel used when exporting by table_name.
+    zh_Hans: 按 table_name 导出时读取的通道。
+  llm_description: Channel for table_name export.
+  options:
+  - value: STABLE
+    label:
+      en_US: STABLE
+      zh_Hans: STABLE（正式稳定版）
+  - value: CANARY
+    label:
+      en_US: CANARY
+      zh_Hans: CANARY（灰度版）
+- name: bundle_id
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Pinned bundle ID
+    zh_Hans: 钉定快照包号
+  human_description:
+    en_US: Optional pinned bundle_id when exporting by table_name.
+    zh_Hans: 按 table_name 导出时的可选快照包号。
+  llm_description: Optional pinned bundle ID.
+- name: decision_id
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Decision ID
+    zh_Hans: 决策节点 ID
+  human_description:
+    en_US: Optional XML decision ID selector/override.
+    zh_Hans: 可选 DMN XML 决策节点 ID。
+  llm_description: Optional decision ID.
+- name: name
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Display name
+    zh_Hans: 展示名称
+  human_description:
+    en_US: Optional display name for exported DMN XML.
+    zh_Hans: 可选导出 XML 的展示名称。
+  llm_description: Optional display name.
+output_schema:
+  type: object
+  properties:
+    results:
+      type: object
+    status:
+      type: string
+      enum:
+      - SUCCEEDED
+      - FAILED
+    dmn_xml:
+      type: string
+    model_json:
+      type: string
+  required:
+  - results
+  - status
+  - dmn_xml
+  - model_json
+extra:
+  python:
+    source: tools/dmn_xml_bridge.py

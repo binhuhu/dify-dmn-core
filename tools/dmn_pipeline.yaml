@@ -1,0 +1,232 @@
+identity:
+  name: dmn_pipeline
+  author: brianhu
+  label:
+    en_US: DMN Pipeline
+    zh_Hans: DMN 策略编排链
+description:
+  human:
+    en_US: Chain native DMN tables (such as the 5-table solution pipeline search.info -> info.fact -> fact.feature -> feature.reality -> reality.strategy or multi-stage v1 tables) against one atomic bundle snapshot, with stateless NEED_MORE_INFO pause/resume for backend queries AND user interactive confirmations.
+    zh_Hans: 在单次原子快照上直接串联原生策略表（如五段方案表 search.info → info.fact → fact.feature → feature.reality → reality.strategy 或多段 v1 表），支持在 search.info 阶段对「后端查询」与「用户交互确认」自动拆单暂停，并携带 checkpoint_state 多轮续跑。
+  llm: Execute a chained pipeline of native DMN policy tables. When search.info needs backend queries or user confirmations, returns NEED_MORE_INFO with queries[], interactions[], and checkpoint_state for stateless multi-turn resume.
+parameters:
+- name: steps_json
+  type: any
+  required: true
+  form: form
+  label:
+    en_US: Ordered table steps
+    zh_Hans: 串联表名列表
+  human_description:
+    en_US: JSON array (or comma-separated list) of 1..32 table names in execution order (e.g. ["solution.search.info.M_P_04_01_01", "solution.info.fact.M_P_04_01_01", ...]).
+    zh_Hans: 按执行顺序排列的 1..32 张策略表名 JSON 数组（或逗号分隔），如五段方案表依次串联。
+  llm_description: Ordered list of DMN policy table names.
+- name: inputs_json
+  type: any
+  required: false
+  form: llm
+  label:
+    en_US: Inputs JSON
+    zh_Hans: 输入参数 JSON
+  human_description:
+    en_US: 'Initial or incremental inputs (e.g. {"request": {...}, "info": {...}} or flat dict). Merged incrementally into checkpoint_state on resume; pass {"quality": "UNKNOWN", "value": null} for an info key the user skipped.'
+    zh_Hans: '首轮或续跑增量入参（如 {"request": {...}, "info": {...}}）；续跑时自动与 checkpoint_state 合并；用户跳过/拒答的原值显式传 {"quality": "UNKNOWN", "value": null} 即可继续。'
+  llm_description: Initial or incremental inputs merged into the pipeline state.
+- name: checkpoint_state_json
+  type: any
+  required: false
+  form: llm
+  label:
+    en_US: Checkpoint state JSON
+    zh_Hans: 续跑断点状态 JSON
+  human_description:
+    en_US: Pass back the checkpoint_state_json from a previous NEED_MORE_INFO pause to resume on the exact same pinned bundle_id without re-running completed stages.
+    zh_Hans: 回传上一轮 NEED_MORE_INFO 返回的 checkpoint_state_json，在同一快照包上断点续跑。
+  llm_description: Stateless checkpoint_state returned by a prior NEED_MORE_INFO pause.
+- name: interactive_infos_json
+  type: any
+  required: false
+  form: form
+  label:
+    en_US: Interactive info IDs
+    zh_Hans: 需用户确认的原值号
+  human_description:
+    en_US: Optional JSON array of info IDs in search.info that require user interactive confirmation (routed into need_info.interactions[] instead of backend queries[]).
+    zh_Hans: 可选 JSON 数组：声明哪些原值号必须经用户交互确认（自动拆入 need_info.interactions[] 等待用户回复）。
+  llm_description: Optional list of info IDs requiring user confirmation.
+- name: interactive_capabilities_json
+  type: any
+  required: false
+  form: form
+  label:
+    en_US: Interactive capability IDs
+    zh_Hans: 需用户交互的能力号
+  human_description:
+    en_US: Optional JSON array of capability IDs treated as user interactive confirmation steps (in addition to built-in user.confirm.* / interaction.* / ask.* / confirm.* prefixes).
+    zh_Hans: 可选 JSON 数组：额外指定哪些 capability_id 视为用户交互确认能力（已内置识别 user.confirm.* / interaction.* / ask.* / confirm.*）。
+  llm_description: Optional list of interactive capability IDs.
+- name: channel
+  type: select
+  required: true
+  default: STABLE
+  form: form
+  label:
+    en_US: Release channel
+    zh_Hans: 发布通道
+  human_description:
+    en_US: Atomic bundle channel pinned across the entire pipeline execution.
+    zh_Hans: 整条策略链共享的原子快照通道（避免中途切版读脏）。
+  llm_description: Release channel fixed in node configuration.
+  options:
+  - value: STABLE
+    label:
+      en_US: STABLE (Production)
+      zh_Hans: STABLE（正式稳定版）
+  - value: CANARY
+    label:
+      en_US: CANARY (Canary Traffic)
+      zh_Hans: CANARY（灰度版）
+  - value: DRAFT
+    label:
+      en_US: DRAFT (Author Sandbox)
+      zh_Hans: DRAFT（个人草稿沙箱）
+- name: stop_on
+  type: select
+  required: true
+  default: NEED_MORE_INFO
+  form: form
+  label:
+    en_US: Pause / stop policy
+    zh_Hans: 暂停/停止策略
+  human_description:
+    en_US: NEED_MORE_INFO pauses with checkpoint_state when queries or user confirmations are missing; BLOCKED pauses only on blocked errors; NEVER runs all steps.
+    zh_Hans: NEED_MORE_INFO 在缺少查询原值或用户确认时暂停并吐出 checkpoint_state；BLOCKED 仅阻断时停；NEVER 全部跑完。
+  llm_description: Pipeline pause condition.
+  options:
+  - value: NEED_MORE_INFO
+    label:
+      en_US: NEED_MORE_INFO (Pause for query / user confirm)
+      zh_Hans: NEED_MORE_INFO（缺数或待用户确认即暂停）
+  - value: BLOCKED
+    label:
+      en_US: BLOCKED (Stop on blocked error)
+      zh_Hans: BLOCKED（仅阻断时停止）
+  - value: NEVER
+    label:
+      en_US: NEVER (Run all steps)
+      zh_Hans: NEVER（不暂停全部跑完）
+- name: missing_policy
+  type: select
+  required: true
+  default: UNKNOWN
+  form: form
+  label:
+    en_US: Missing input policy
+    zh_Hans: 缺失入参策略
+  human_description:
+    en_US: Missing parameter handling across pipeline steps.
+    zh_Hans: 链路内各步缺失入参处理策略。
+  llm_description: Missing input policy.
+  options:
+  - value: UNKNOWN
+    label:
+      en_US: UNKNOWN (Three-valued logic)
+      zh_Hans: UNKNOWN（三值逻辑）
+  - value: BLOCK
+    label:
+      en_US: BLOCK (Fail closed)
+      zh_Hans: BLOCK（缺失即阻断）
+- name: trace_level
+  type: select
+  required: true
+  default: COMPACT
+  form: form
+  label:
+    en_US: Trace level
+    zh_Hans: 追踪粒度
+  human_description:
+    en_US: COMPACT for low-latency production; EXPLAIN adds per-step predicate breakdown and counterfactuals.
+    zh_Hans: COMPACT 生产精简；EXPLAIN 附带每步逐谓词解释与反事实提示。
+  llm_description: Pipeline trace level.
+  options:
+  - value: COMPACT
+    label:
+      en_US: COMPACT (Production fast path)
+      zh_Hans: COMPACT（精简快路径）
+  - value: FULL
+    label:
+      en_US: FULL (Full trace + explain)
+      zh_Hans: FULL（完整追踪）
+  - value: EXPLAIN
+    label:
+      en_US: EXPLAIN (Predicate diff + counterfactuals)
+      zh_Hans: EXPLAIN（逐谓词解释与反事实）
+- name: bundle_id
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Pinned bundle ID
+    zh_Hans: 钉定快照包号
+  human_description:
+    en_US: Optional immutable bundle_id pin; checkpoint_state also pins the first-turn bundle_id automatically.
+    zh_Hans: 可选不可变快照包号；断点续跑时也会自动锁定首轮快照包号。
+  llm_description: Optional pinned bundle ID.
+- name: draft_author
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Draft author ID
+    zh_Hans: 草稿作者号
+  human_description:
+    en_US: Required only when channel=DRAFT.
+    zh_Hans: 仅 channel=DRAFT 时必填。
+  llm_description: Draft author ID for DRAFT channel.
+- name: split_key
+  type: string
+  required: false
+  form: llm
+  label:
+    en_US: Canary split key
+    zh_Hans: 灰度分流键
+  human_description:
+    en_US: Optional deterministic split key for CANARY routing.
+    zh_Hans: 可选确定性灰度分流键。
+  llm_description: Optional canary split key.
+- name: scene_id
+  type: string
+  required: false
+  form: llm
+  label:
+    en_US: Scene ID
+    zh_Hans: 场景号
+  human_description:
+    en_US: Optional scene ID for CANARY scene whitelist matching.
+    zh_Hans: 可选场景号，用于匹配 CANARY 灰度场景白名单。
+  llm_description: Optional scene ID.
+output_schema:
+  type: object
+  properties:
+    results:
+      type: object
+    status:
+      type: string
+      enum:
+      - SUCCEEDED
+      - NEED_MORE_INFO
+      - NO_MATCH
+      - BLOCKED
+      - FAILED
+    result_json:
+      type: string
+    checkpoint_state_json:
+      type: string
+  required:
+  - results
+  - status
+  - result_json
+  - checkpoint_state_json
+extra:
+  python:
+    source: tools/dmn_pipeline.py

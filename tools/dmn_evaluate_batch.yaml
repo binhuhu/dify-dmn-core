@@ -1,0 +1,188 @@
+identity:
+  name: dmn_evaluate_batch
+  author: brianhu
+  label:
+    en_US: DMN Batch Evaluate
+    zh_Hans: DMN 批量求值
+description:
+  human:
+    en_US: Evaluate up to 512 input items against one pure policy table in a single call, loading the table once from KVBundleStore + immutable LRU cache.
+    zh_Hans: 单次调用对同一张策略表批量求值最多 512 条输入，表仅加载一次，大幅降低监控/质检/回放场景延迟。
+  llm: Batch-evaluate 1..512 items against one DMN policy table from a pinned atomic bundle snapshot.
+parameters:
+- name: target
+  type: string
+  required: true
+  form: llm
+  label:
+    en_US: Policy table name
+    zh_Hans: 策略表名
+  human_description:
+    en_US: Stored pure policy table name in KVBundleStore.
+    zh_Hans: KVBundleStore 中的策略表名。
+  llm_description: Stored policy table name.
+- name: items_json
+  type: any
+  required: true
+  form: llm
+  label:
+    en_US: Input items JSON array
+    zh_Hans: 批量入参数组 JSON
+  human_description:
+    en_US: JSON array of 1..512 input objects (flat JSON or native parameter envelopes).
+    zh_Hans: 1..512 条入参对象组成的 JSON 数组（支持扁平 JSON 或原生信封）。
+  llm_description: JSON array of 1..512 input objects.
+- name: channel
+  type: select
+  required: true
+  default: STABLE
+  form: form
+  label:
+    en_US: Release channel
+    zh_Hans: 发布通道
+  human_description:
+    en_US: Release channel to read from.
+    zh_Hans: 读取的原子快照通道。
+  llm_description: Release channel.
+  options:
+  - value: STABLE
+    label:
+      en_US: STABLE (Production)
+      zh_Hans: STABLE（正式稳定版）
+  - value: CANARY
+    label:
+      en_US: CANARY (Canary Traffic)
+      zh_Hans: CANARY（灰度版）
+  - value: DRAFT
+    label:
+      en_US: DRAFT (Author Sandbox)
+      zh_Hans: DRAFT（个人草稿沙箱）
+- name: format
+  type: select
+  required: true
+  default: AUTO
+  form: form
+  label:
+    en_US: Policy format
+    zh_Hans: 策略格式
+  human_description:
+    en_US: AUTO infers format from stored schema (pure policy formats only).
+    zh_Hans: 默认 AUTO 自动识别（仅纯策略格式）。
+  llm_description: Policy format or AUTO.
+  options:
+  - value: AUTO
+    label:
+      en_US: AUTO (Infer from schema)
+      zh_Hans: AUTO（自动识别）
+  - value: decision-table/v2
+    label:
+      en_US: decision-table/v2
+      zh_Hans: decision-table/v2
+  - value: decision-table/v1
+    label:
+      en_US: decision-table/v1
+      zh_Hans: decision-table/v1
+  - value: decision-set/v1
+    label:
+      en_US: decision-set/v1
+      zh_Hans: decision-set/v1
+  - value: route-table/v3
+    label:
+      en_US: route-table/v3
+      zh_Hans: route-table/v3
+  - value: json-table-v1
+    label:
+      en_US: json-table-v1
+      zh_Hans: json-table-v1
+- name: missing_policy
+  type: select
+  required: true
+  default: UNKNOWN
+  form: form
+  label:
+    en_US: Missing input policy
+    zh_Hans: 缺失入参策略
+  human_description:
+    en_US: Missing parameter handling for every batch item.
+    zh_Hans: 批量每条记录缺失入参的处理策略。
+  llm_description: Missing input policy.
+  options:
+  - value: UNKNOWN
+    label:
+      en_US: UNKNOWN (Three-valued logic)
+      zh_Hans: UNKNOWN（三值逻辑）
+  - value: BLOCK
+    label:
+      en_US: BLOCK (Fail closed)
+      zh_Hans: BLOCK（缺失即阻断）
+- name: trace_level
+  type: select
+  required: true
+  default: COMPACT
+  form: form
+  label:
+    en_US: Trace level
+    zh_Hans: 追踪粒度
+  human_description:
+    en_US: COMPACT recommended for large batches; EXPLAIN adds per-item predicate analysis.
+    zh_Hans: 大批量推荐 COMPACT；EXPLAIN 附带逐条谓词解释。
+  llm_description: Trace level.
+  options:
+  - value: COMPACT
+    label:
+      en_US: COMPACT
+      zh_Hans: COMPACT（精简）
+  - value: FULL
+    label:
+      en_US: FULL
+      zh_Hans: FULL（完整）
+  - value: EXPLAIN
+    label:
+      en_US: EXPLAIN
+      zh_Hans: EXPLAIN（解释）
+- name: bundle_id
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Pinned bundle ID
+    zh_Hans: 钉定快照包号
+  human_description:
+    en_US: Optional immutable bundle_id pin.
+    zh_Hans: 可选不可变快照包号。
+  llm_description: Optional pinned bundle ID.
+- name: draft_author
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Draft author ID
+    zh_Hans: 草稿作者号
+  human_description:
+    en_US: Required only when channel=DRAFT.
+    zh_Hans: 仅 channel=DRAFT 时必填。
+  llm_description: Draft author ID.
+output_schema:
+  type: object
+  properties:
+    results:
+      type: object
+    status:
+      type: string
+      enum:
+      - SUCCEEDED
+      - FAILED
+    result_json:
+      type: string
+    item_result_jsons:
+      type: array
+      items:
+        type: string
+  required:
+  - results
+  - status
+  - result_json
+  - item_result_jsons
+extra:
+  python:
+    source: tools/dmn_evaluate_batch.py

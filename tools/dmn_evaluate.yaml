@@ -1,0 +1,222 @@
+identity:
+  name: dmn_evaluate
+  author: brianhu
+  label:
+    en_US: DMN Evaluate
+    zh_Hans: DMN 单表求值
+description:
+  human:
+    en_US: Evaluate one pure policy table (native 5-table v2, v1 decision table/set, route-table/v3, or json-table-v1) over KVBundleStore + immutable LRU cache with AUTO format detection, flat JSON auto-coercion, and optional per-predicate EXPLAIN trace.
+    zh_Hans: 对单张策略表（原生 5 段 v2、v1 决策表/决策集、路由表 v3 或 json-table-v1）求值；基于不可变快照与 48 MiB 进程缓存，自动识别表格式、自动包装扁平入参，并支持逐谓词 EXPLAIN 解释。
+  llm: Evaluate one DMN policy table from STABLE, CANARY, DRAFT, or INLINE. Pure data-relationship catalogs are decoupled from DMN 1.0.0.
+parameters:
+- name: target
+  type: string
+  required: false
+  form: llm
+  label:
+    en_US: Policy table name
+    zh_Hans: 策略表名
+  human_description:
+    en_US: Policy table name in KVBundleStore (e.g. solution.reality.strategy.M_P_04_01_01 or triage.dispatch.route). Leave empty only when channel=INLINE.
+    zh_Hans: KVBundleStore 中的策略表名（如 solution.reality.strategy.M_P_04_01_01 或 triage.dispatch.route）；仅 channel=INLINE 时可留空。
+  llm_description: Stored policy table name to evaluate.
+- name: inputs_json
+  type: any
+  required: false
+  form: llm
+  label:
+    en_US: Inputs JSON
+    zh_Hans: 输入参数 JSON
+  human_description:
+    en_US: 'Flat JSON object (auto-wrapped into native quality records) or native {parameters: ...} envelope.'
+    zh_Hans: '扁平业务 JSON（自动包装为原生质量记录）或原生 {parameters: ...} 信封。'
+  llm_description: Input values for policy evaluation as a JSON object or JSON string.
+- name: channel
+  type: select
+  required: true
+  default: STABLE
+  form: form
+  label:
+    en_US: Release channel
+    zh_Hans: 发布通道
+  human_description:
+    en_US: Atomic bundle channel to read from (STABLE, CANARY, DRAFT, or INLINE trial).
+    zh_Hans: 读取的原子快照通道（稳定版 STABLE、灰度版 CANARY、个人草稿 DRAFT 或内联试跑 INLINE）。
+  llm_description: Release channel fixed in node configuration.
+  options:
+  - value: STABLE
+    label:
+      en_US: STABLE (Production)
+      zh_Hans: STABLE（正式稳定版）
+  - value: CANARY
+    label:
+      en_US: CANARY (Canary Traffic)
+      zh_Hans: CANARY（灰度版）
+  - value: DRAFT
+    label:
+      en_US: DRAFT (Author Sandbox)
+      zh_Hans: DRAFT（个人草稿沙箱）
+  - value: INLINE
+    label:
+      en_US: INLINE (Stateless Trial)
+      zh_Hans: INLINE（内联试跑）
+- name: format
+  type: select
+  required: true
+  default: AUTO
+  form: form
+  label:
+    en_US: Policy format
+    zh_Hans: 策略格式
+  human_description:
+    en_US: AUTO infers format from stored schema (recommended); only pure policy formats are accepted in DMN 1.0.0.
+    zh_Hans: 默认 AUTO 自动从表 schema 识别（推荐）；DMN 1.0.0 仅接受纯策略格式。
+  llm_description: Policy format or AUTO.
+  options:
+  - value: AUTO
+    label:
+      en_US: AUTO (Infer from schema)
+      zh_Hans: AUTO（自动识别）
+  - value: decision-table/v2
+    label:
+      en_US: decision-table/v2 (Native 5-table)
+      zh_Hans: decision-table/v2（原生五段方案表）
+  - value: decision-table/v1
+    label:
+      en_US: decision-table/v1
+      zh_Hans: decision-table/v1（v1 决策表）
+  - value: decision-set/v1
+    label:
+      en_US: decision-set/v1
+      zh_Hans: decision-set/v1（v1 决策集）
+  - value: route-table/v3
+    label:
+      en_US: route-table/v3
+      zh_Hans: route-table/v3（v3 路由表）
+  - value: json-table-v1
+    label:
+      en_US: json-table-v1
+      zh_Hans: json-table-v1（轻量 JSON 决策表）
+- name: missing_policy
+  type: select
+  required: true
+  default: UNKNOWN
+  form: form
+  label:
+    en_US: Missing input policy
+    zh_Hans: 缺失入参策略
+  human_description:
+    en_US: How absent parameters are treated (UNKNOWN continues three-valued logic; BLOCK stops fail-closed).
+    zh_Hans: 入参缺失时的处理方式（UNKNOWN 按三值逻辑继续判定；BLOCK 立即阻断）。
+  llm_description: Missing parameter policy.
+  options:
+  - value: UNKNOWN
+    label:
+      en_US: UNKNOWN (Three-valued logic)
+      zh_Hans: UNKNOWN（三值逻辑）
+  - value: BLOCK
+    label:
+      en_US: BLOCK (Fail closed)
+      zh_Hans: BLOCK（缺失即阻断）
+- name: trace_level
+  type: select
+  required: true
+  default: COMPACT
+  form: form
+  label:
+    en_US: Trace level
+    zh_Hans: 追踪粒度
+  human_description:
+    en_US: COMPACT for low-latency production; EXPLAIN adds per-predicate failure/unknown reasons and counterfactual hints.
+    zh_Hans: COMPACT 适合生产低延迟；EXPLAIN 额外输出逐谓词失败/未知原因与反事实补齐提示。
+  llm_description: Evaluation trace verbosity.
+  options:
+  - value: COMPACT
+    label:
+      en_US: COMPACT (Production fast path)
+      zh_Hans: COMPACT（精简快路径）
+  - value: FULL
+    label:
+      en_US: FULL (Full trace + explain)
+      zh_Hans: FULL（完整追踪）
+  - value: EXPLAIN
+    label:
+      en_US: EXPLAIN (Predicate diff + counterfactuals)
+      zh_Hans: EXPLAIN（逐谓词解释与反事实）
+- name: bundle_id
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Pinned bundle ID
+    zh_Hans: 钉定快照包号
+  human_description:
+    en_US: Optional immutable bundle_id pin (e.g. bnd_000001_a1b2c3d4); leave empty to track channel pointer.
+    zh_Hans: 可选不可变快照包号（如 bnd_000001_a1b2c3d4）；留空跟随发布通道指针。
+  llm_description: Optional pinned bundle ID.
+- name: draft_author
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Draft author ID
+    zh_Hans: 草稿作者号
+  human_description:
+    en_US: Required only when channel=DRAFT; reads that author's isolated draft overlay.
+    zh_Hans: 仅 channel=DRAFT 时必填，读取该作者的隔离草稿。
+  llm_description: Draft author ID for DRAFT channel.
+- name: split_key
+  type: string
+  required: false
+  form: llm
+  label:
+    en_US: Canary split key
+    zh_Hans: 灰度分流键
+  human_description:
+    en_US: Optional deterministic hash key (e.g. session_id or order_id) for CANARY percentage routing.
+    zh_Hans: 可选确定性分流键（如 session_id / order_id），命中 CANARY 灰度比例时自动切流。
+  llm_description: Optional deterministic canary split key.
+- name: scene_id
+  type: string
+  required: false
+  form: llm
+  label:
+    en_US: Scene ID
+    zh_Hans: 场景号
+  human_description:
+    en_US: Optional scene ID for CANARY scene whitelist matching.
+    zh_Hans: 可选场景号，用于匹配 CANARY 场景白名单。
+  llm_description: Optional scene ID.
+- name: inline_model_json
+  type: any
+  required: false
+  form: form
+  label:
+    en_US: Inline policy JSON
+    zh_Hans: 内联策略 JSON
+  human_description:
+    en_US: Used only when channel=INLINE for stateless sandbox trial evaluation.
+    zh_Hans: 仅 channel=INLINE 时使用，用于无状态内联试跑。
+  llm_description: Inline policy JSON document when channel=INLINE.
+output_schema:
+  type: object
+  properties:
+    results:
+      type: object
+    status:
+      type: string
+      enum:
+      - SUCCEEDED
+      - NO_MATCH
+      - BLOCKED
+      - FAILED
+    result_json:
+      type: string
+  required:
+  - results
+  - status
+  - result_json
+extra:
+  python:
+    source: tools/dmn_evaluate.py

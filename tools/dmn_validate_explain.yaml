@@ -1,0 +1,135 @@
+identity:
+  name: dmn_validate_explain
+  author: brianhu
+  label:
+    en_US: DMN Validate & Simulate
+    zh_Hans: DMN 静态校验与沙箱仿真
+description:
+  human:
+    en_US: Run native policy validation, bounded SAT static analysis (UNIQUE overlap & FIRST dead-rule detection), optional weak cross-reference check against an external reference_snapshot, and sandbox simulation with STABLE flip diff.
+    zh_Hans: 对候选策略表执行原生校验 + SAT 静态验证（拦截 UNIQUE 规则重叠与 FIRST 死规则）+ 可选外部主数据弱引用校验 + 沙箱仿真及 STABLE 结论翻转对比。
+  llm: Validate a policy table (SAT overlap/dead-rule checks) and optionally run simulation cases with diff comparison against STABLE.
+parameters:
+- name: mode
+  type: select
+  required: true
+  default: VALIDATE
+  form: form
+  label:
+    en_US: Verification mode
+    zh_Hans: 校验模式
+  human_description:
+    en_US: VALIDATE runs schema + SAT static checks; SIMULATE also runs test cases with EXPLAIN; DIFF_SIMULATE compares every case against STABLE.
+    zh_Hans: VALIDATE 仅跑静态与 SAT 检查；SIMULATE 额外执行用例仿真；DIFF_SIMULATE 与 STABLE 线上版逐条对比结论翻转。
+  llm_description: Verification mode.
+  options:
+  - value: VALIDATE
+    label:
+      en_US: VALIDATE (Static + SAT)
+      zh_Hans: VALIDATE（静态校验与 SAT）
+  - value: SIMULATE
+    label:
+      en_US: SIMULATE (Validate + Test Cases)
+      zh_Hans: SIMULATE（校验并仿真用例）
+  - value: DIFF_SIMULATE
+    label:
+      en_US: DIFF_SIMULATE (Compare vs STABLE)
+      zh_Hans: DIFF_SIMULATE（与线上版对比翻转）
+- name: compare_channel
+  type: select
+  required: true
+  default: NONE
+  form: form
+  label:
+    en_US: Baseline compare channel
+    zh_Hans: 对比基线通道
+  human_description:
+    en_US: Set STABLE to compute flipped_vs_stable counts during simulation.
+    zh_Hans: 选 STABLE 可在仿真时统计相对线上版的结论翻转数。
+  llm_description: Baseline channel for flip comparison.
+  options:
+  - value: NONE
+    label:
+      en_US: NONE
+      zh_Hans: NONE（不对比）
+  - value: STABLE
+    label:
+      en_US: STABLE (Production baseline)
+      zh_Hans: STABLE（对比线上正式版）
+- name: candidate_json
+  type: any
+  required: false
+  form: llm
+  label:
+    en_US: Candidate policy JSON
+    zh_Hans: 候选策略 JSON
+  human_description:
+    en_US: Native policy JSON document to validate/simulate; if empty, loads target from DRAFT or STABLE.
+    zh_Hans: 待校验/仿真的原生策略表 JSON；留空则按 target 从草稿或稳定版读取。
+  llm_description: Candidate policy table JSON document.
+- name: target
+  type: string
+  required: false
+  form: llm
+  label:
+    en_US: Policy table name
+    zh_Hans: 策略表名
+  human_description:
+    en_US: Target table name (used to load DRAFT/STABLE or locate STABLE baseline for DIFF_SIMULATE).
+    zh_Hans: 策略表名（用于从存储加载或定位 STABLE 基线表）。
+  llm_description: Target policy table name.
+- name: draft_author
+  type: string
+  required: false
+  form: form
+  label:
+    en_US: Draft author ID
+    zh_Hans: 草稿作者号
+  human_description:
+    en_US: Optional author ID to validate/simulate their isolated DRAFT directly.
+    zh_Hans: 可选作者号，直接校验/仿真其隔离草稿中的策略表。
+  llm_description: Optional draft author ID.
+- name: test_cases_json
+  type: any
+  required: false
+  form: llm
+  label:
+    en_US: Simulation test cases JSON
+    zh_Hans: 仿真用例 JSON 数组
+  human_description:
+    en_US: Required for SIMULATE / DIFF_SIMULATE. Array of {case_id?, inputs, expected_status?, expected_rule_id?}.
+    zh_Hans: SIMULATE / DIFF_SIMULATE 必填；用例数组，每项含 inputs 及可选 expected_status / expected_rule_id。
+  llm_description: JSON array of simulation test cases.
+- name: reference_snapshot_json
+  type: any
+  required: false
+  form: form
+  label:
+    en_US: External reference snapshot JSON
+    zh_Hans: 外部主数据引用快照 JSON
+  human_description:
+    en_US: 'Optional read-only external catalog snapshot (e.g. {"capabilities": {"cap_id": ["info_1", ...]}}) for weak cross-reference validation without storing master data in DMN Core.'
+    zh_Hans: '可选只读外部主数据快照（如 {"capabilities": {"能力号": ["原值号", ...]}}），用于静态核对能力/原值引用而不把主数据存入 DMN 引擎。'
+  llm_description: Optional read-only external reference snapshot for cross-check.
+output_schema:
+  type: object
+  properties:
+    results:
+      type: object
+    status:
+      type: string
+      enum:
+      - SUCCEEDED
+      - FAILED
+    valid:
+      type: boolean
+    result_json:
+      type: string
+  required:
+  - results
+  - status
+  - valid
+  - result_json
+extra:
+  python:
+    source: tools/dmn_validate_explain.py
