@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.1.2
 type: plugin
 author: brianhu
 name: dmn_core
@@ -7,13 +7,13 @@ label:
   zh_Hans: DMN 策略引擎
 description:
   en_US: >-
-    Pure enterprise DMN policy engine 1.1.0 over Dify native storage (1 GiB):
+    Pure enterprise DMN policy engine 1.1.2 over Dify native storage (1 GiB):
     preserves 5-table v2 (search.info -> info.fact -> fact.feature -> feature.reality -> reality.strategy),
     v1 decision tables/sets, and route tables with FEEL info-to-fact calculations, multi-turn interactive pause/resume,
     SAT static verification, per-predicate EXPLAIN, dual-token full CRUD/Publish HTTP Service Endpoint,
     atomic bundle cutover, canary routing, and 1-second rollback.
   zh_Hans: >-
-    纯企业级 DMN 策略引擎 1.1.0（零外部数据库，直跑 Dify 原生 1 GiB 持久化存储）：完整保留原生五段 v2 方案表、
+    纯企业级 DMN 策略引擎 1.1.2（零外部数据库，直跑 Dify 原生 1 GiB 持久化存储）：完整保留原生五段 v2 方案表、
     v1 决策表/集与路由表结构，内置 FEEL 原值→事实计算、search.info 用户交互暂停/续跑、SAT 静态验证、
     逐谓词 EXPLAIN、读写分离鉴权的完整 REST 服务端点（含批量草稿、原子发布、灰度切流、1 秒回滚及在线求值）。
     纯数据关系表彻底解耦至 brianhu/data_catalog。

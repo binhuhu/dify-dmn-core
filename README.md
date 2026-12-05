@@ -1,6 +1,6 @@
-# `brianhu/dmn_core` 1.1.0 — 企业级纯 DMN 策略引擎与 REST 服务端点
+# `brianhu/dmn_core` 1.1.2 — 企业级纯 DMN 策略引擎与 REST 服务端点
 
-零外部数据库、100% 直跑 Dify / AgentHub 原生 1 GiB 持久化存储的新一代纯策略决策插件（与旧版 `hu8627/dmn_json` 物理隔离，支持双装零停机迁移）。
+零外部数据库、100% 直跑 Dify 原生 1 GiB 持久化存储的新一代纯策略决策插件（与旧版 `hu8627/dmn_json` 物理隔离，支持双装零停机迁移）。
 
 ## 核心设计边界
 
@@ -9,7 +9,7 @@
   - `dmn-json.decision-table/v1`、`dmn-json.decision-set/v1`；
   - `dmn-json.route-table/v3` 路由表（支持 4096 路由，修复 128 规则硬帽）；
   - `json-table-v1` 轻量决策表。
-- **纯数据关系表彻底物理拆解**：`scene-topic/v1`、`capability-catalog/v1`、`supplement-requirements/v1|v2`、`resource-targets/v1` 由独立主数据插件 `brianhu/data_catalog` 1.1.0 承接；`dmn_core` 在 `VALIDATE` / `PUBLISH` 时可通过可选只读 `reference_snapshot` 做弱引用核对，绝不耦合主数据存储。
+- **纯数据关系表彻底物理拆解**：`scene-topic/v1`、`capability-catalog/v1`、`supplement-requirements/v1|v2`、`resource-targets/v1` 由独立主数据插件 `brianhu/data_catalog` 1.1.1 承接；`dmn_core` 在 `VALIDATE` / `PUBLISH` 时可通过可选只读 `reference_snapshot` 做弱引用核对，绝不耦合主数据存储。
 - **6 个精简 S 级工具**（全部参数原生 `select` 下拉 + 管理参数 `form` 锁死）：
   1. `dmn_evaluate`：单表求值（AUTO 格式识别、扁平入参自动包装、48 MiB 进程级不可变 LRU 缓存、逐谓词 EXPLAIN）。
   2. `dmn_pipeline`：同快照多表串联，支持在 `search.info` 阶段将「后端自动查询 (`queries[]`)」与「用户交互确认 (`interactions[]`)」自动拆单暂停，携带 `checkpoint_state` 多轮续跑，并自动传播 `context` 计算值与上游回执。
@@ -25,6 +25,18 @@
 ## 打包命令
 
 ```bash
-python scripts/stage-dmn-core.py /tmp/brianhu-dmn_core-1.1.0
-dify plugin package /tmp/brianhu-dmn_core-1.1.0 -o brianhu-dmn_core-1.1.0.difypkg
+python scripts/stage-dmn-core.py /tmp/brianhu-dmn_core-1.1.2
+dify plugin package /tmp/brianhu-dmn_core-1.1.2 -o brianhu-dmn_core-1.1.2.difypkg
 ```
+
+## 1.1.2 修订
+
+- 修复每次请求新建 `session.storage` 包装器时的进程级缓存作用域推导与 `_pointers` 容量回收，消除重复快照清单缓存与对象缓存饥饿。
+- HTTP 端点全面锁死 `channel=DRAFT` 及 `author_id` / `draft_author` 草稿访问参数，强制要求 `write_api_token`。
+- `ROLLBACK` 支持可选 `expected_seq` 乐观锁，`CANARY` 回滚/导入自动保留既有灰度比例 `share_pct`，并防止大体积 `EXPORT_BUNDLE` 在 Tool 模式下三倍重复序列化。
+
+## 1.1.1 修订
+
+- `CANARY` 发布基于当前 `STABLE` 全量清单叠加草稿（1.1.0 灰度包只含草稿表）。
+- 发布历史每条最多记 50 个变更表名并附 `changed_count`，避免批量迁移后历史键膨胀。
+- HTTP 端点 `/v1/admin` 的 `EXPORT_BUNDLE`、`DRAFT_GET`、`DIFF`、`GC_PLAN` 改为必须携带写口令。
