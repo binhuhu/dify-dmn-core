@@ -557,17 +557,41 @@ def invoke_store_admin(
                 status_code=404,
             )
             return {"status": "SUCCEEDED", "status_code": 200, "result": manifest}
+        if op == "LIST_TABLES":
+            return {
+                "status": "SUCCEEDED",
+                "status_code": 200,
+                "result": store.list_tables(
+                    channel=channel,
+                    bundle_id=str(payload.get("bundle_id") or "").strip() or None,
+                    draft_author=author_id if channel == "DRAFT" else None,
+                    prefix=str(payload.get("prefix") or "").strip(),
+                ),
+            }
         if op == "GET_TABLE":
             name = str(payload.get("name") or payload.get("table") or "").strip()
             _require(bool(name), "PARAM_REQUIRED", "payload_json.name is required for GET_TABLE.")
             asset = store.load_asset(
                 name,
                 channel=channel,
-                bundle_id=payload.get("bundle_id"),
+                bundle_id=str(payload.get("bundle_id") or "").strip() or None,
                 draft_author=author_id if channel == "DRAFT" else None,
                 fresh=True,
             )
-            return {"status": "SUCCEEDED", "status_code": 200, "result": asset}
+            compat = str(payload.get("compat") or "").strip().lower()
+            out: dict[str, Any] = {"status": "SUCCEEDED", "status_code": 200, "result": asset}
+            if compat in ("dmn_json", "1", "true", "yes"):
+                out.update(
+                    {
+                        "found": True,
+                        "table": asset["name"],
+                        "version": int(asset.get("version_seq") or 1),
+                        "content_sha256": f"sha256:{asset['sha256']}",
+                        "bundle_id": asset.get("bundle_id"),
+                        "doc": asset["doc"],
+                    }
+                )
+            return out
         if op == "DRAFT_GET":
             return {
                 "status": "SUCCEEDED",
@@ -575,19 +599,32 @@ def invoke_store_admin(
                 "result": {"draft": store.draft_get(author_id)},
             }
         if op == "DRAFT_PUT":
+            if isinstance(payload.get("tables"), list):
+                res = store.draft_put_many(author_id, payload["tables"])
+                return {"status": "SUCCEEDED", "status_code": 200, "result": res}
             name = str(payload.get("name") or payload.get("table") or "").strip()
             doc = payload.get("doc")
             kind = str(payload.get("kind") or "DECISION").strip().upper()
             _require(
                 bool(name) and isinstance(doc, dict),
                 "PARAM_REQUIRED",
-                "DRAFT_PUT requires payload_json.{name, doc}.",
+                "DRAFT_PUT requires payload_json.{name, doc} or payload_json.tables[].",
             )
             res = store.draft_put(author_id, name, doc, kind=kind)
             return {"status": "SUCCEEDED", "status_code": 200, "result": res}
         if op == "DRAFT_DELETE":
+            if isinstance(payload.get("tables"), list):
+                return {
+                    "status": "SUCCEEDED",
+                    "status_code": 200,
+                    "result": store.draft_delete_many(author_id, payload["tables"]),
+                }
             name = str(payload.get("name") or payload.get("table") or "").strip()
-            _require(bool(name), "PARAM_REQUIRED", "DRAFT_DELETE requires payload_json.name.")
+            _require(
+                bool(name),
+                "PARAM_REQUIRED",
+                "DRAFT_DELETE requires payload_json.name or payload_json.tables[].",
+            )
             return {
                 "status": "SUCCEEDED",
                 "status_code": 200,

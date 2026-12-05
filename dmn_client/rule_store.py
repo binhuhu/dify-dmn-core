@@ -550,7 +550,13 @@ class KVBundleStore:
     ) -> dict[str, Any]:
         aid = self._valid_author(author_id)
         tname = self._valid_name(name)
-        akind = self._valid_kind(kind)
+        eff_kind = kind
+        if isinstance(doc, dict) and str(doc.get("schema") or "").startswith(
+            "dmn-json.route-table/"
+        ):
+            if str(kind or "").strip().upper() in ("", "AUTO", "DECISION"):
+                eff_kind = "ROUTE"
+        akind = self._valid_kind(eff_kind)
         obj_info = self.put_object(doc)
         with _WRITE_LOCK:
             draft = self.draft_get(aid)
@@ -575,6 +581,124 @@ class KVBundleStore:
             return {
                 "draft": draft,
                 "object": obj_info,
+            }
+
+    def draft_put_many(
+        self,
+        author_id: str,
+        items: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        aid = self._valid_author(author_id)
+        _require(
+            isinstance(items, list) and 1 <= len(items) <= 500,
+            "BATCH_SIZE_INVALID",
+            "draft_put_many requires 1..500 table items per batch.",
+        )
+        prepared: list[tuple[str, str, dict[str, Any]]] = []
+        written = 0
+        dedup = 0
+        for idx, raw_item in enumerate(items):
+            _require(
+                isinstance(raw_item, dict),
+                "INVALID_OBJECT",
+                f"tables[{idx}] must be an object with {{name, doc}}.",
+            )
+            tname = self._valid_name(
+                str(raw_item.get("name") or raw_item.get("table") or "").strip()
+            )
+            doc = raw_item.get("doc")
+            _require(
+                isinstance(doc, dict),
+                "INVALID_OBJECT",
+                f"tables[{idx}].doc must be a JSON object.",
+            )
+            raw_kind = str(raw_item.get("kind") or "").strip().upper()
+            if str(doc.get("schema") or "").startswith("dmn-json.route-table/") and raw_kind in (
+                "",
+                "AUTO",
+                "DECISION",
+            ):
+                raw_kind = "ROUTE"
+            akind = self._valid_kind(raw_kind or "DECISION")
+            obj_info = self.put_object(doc)
+            if obj_info["deduplicated"]:
+                dedup += 1
+            else:
+                written += 1
+            prepared.append((tname, akind, obj_info))
+
+        with _WRITE_LOCK:
+            draft = self.draft_get(aid)
+            if draft is None:
+                ptr = self.get_pointer("STABLE", fresh=True)
+                draft = {
+                    "author_id": aid,
+                    "base_bundle_id": ptr["bundle_id"] if ptr else None,
+                    "base_seq": ptr["seq"] if ptr else 0,
+                    "puts": {},
+                    "deletes": [],
+                    "updated_at": utc_now(),
+                }
+            touched = set()
+            for tname, akind, obj_info in prepared:
+                draft["puts"][tname] = {
+                    "kind": akind,
+                    "sha256": obj_info["sha256"],
+                    "bytes": obj_info["bytes"],
+                }
+                touched.add(tname)
+            if draft.get("deletes"):
+                draft["deletes"] = [x for x in draft["deletes"] if x not in touched]
+            draft["updated_at"] = utc_now()
+            self._kv_set_bytes(DRAFT_PREFIX + aid, canonical_bytes(draft))
+            return {
+                "staged_count": len(prepared),
+                "objects_written": written,
+                "objects_deduplicated": dedup,
+                "draft_summary": {
+                    "author_id": aid,
+                    "base_bundle_id": draft["base_bundle_id"],
+                    "base_seq": draft["base_seq"],
+                    "puts_count": len(draft["puts"]),
+                    "deletes_count": len(draft["deletes"]),
+                    "updated_at": draft["updated_at"],
+                },
+            }
+
+    def draft_delete_many(self, author_id: str, names: list[str]) -> dict[str, Any]:
+        aid = self._valid_author(author_id)
+        _require(
+            isinstance(names, list) and 1 <= len(names) <= 500,
+            "BATCH_SIZE_INVALID",
+            "draft_delete_many requires 1..500 table names.",
+        )
+        tnames = [self._valid_name(str(n).strip()) for n in names]
+        with _WRITE_LOCK:
+            draft = self.draft_get(aid)
+            if draft is None:
+                ptr = self.get_pointer("STABLE", fresh=True)
+                draft = {
+                    "author_id": aid,
+                    "base_bundle_id": ptr["bundle_id"] if ptr else None,
+                    "base_seq": ptr["seq"] if ptr else 0,
+                    "puts": {},
+                    "deletes": [],
+                    "updated_at": utc_now(),
+                }
+            for tname in tnames:
+                draft["puts"].pop(tname, None)
+                if tname not in draft["deletes"]:
+                    draft["deletes"].append(tname)
+            draft["updated_at"] = utc_now()
+            self._kv_set_bytes(DRAFT_PREFIX + aid, canonical_bytes(draft))
+            return {
+                "deleted_in_draft": len(tnames),
+                "draft_summary": {
+                    "author_id": aid,
+                    "puts_count": len(draft["puts"]),
+                    "deletes_count": len(draft["deletes"]),
+                    "updated_at": draft["updated_at"],
+                },
             }
 
     def draft_delete(self, author_id: str, name: str) -> dict[str, Any]:
@@ -1169,6 +1293,55 @@ class KVBundleStore:
             f"Asset {tname!r} not found in channel={resolved['channel']} bundle={resolved['bundle_id']}.",
             status_code=404,
         )
+
+    def list_tables(
+        self,
+        *,
+        channel: str = "STABLE",
+        bundle_id: str | None = None,
+        draft_author: str | None = None,
+        prefix: str = "",
+    ) -> dict[str, Any]:
+        resolved = self.resolve_bundle(
+            channel=channel,
+            bundle_id=bundle_id,
+            draft_author=draft_author,
+            fresh=True,
+        )
+        manifest = resolved["manifest"]
+        entries: dict[str, dict[str, Any]] = (
+            deepcopy(manifest.get("entries", {})) if isinstance(manifest, dict) else {}
+        )
+        draft = resolved["draft"]
+        if isinstance(draft, dict):
+            for tname, meta in (draft.get("puts") or {}).items():
+                prev_ver = entries.get(tname, {}).get("version_seq", 0)
+                entries[tname] = {**meta, "version_seq": prev_ver + 1, "in_draft": True}
+            for tname in draft.get("deletes") or []:
+                entries.pop(tname, None)
+        pfx = str(prefix or "").strip()
+        rows = []
+        for tname in sorted(entries):
+            if pfx and not tname.startswith(pfx):
+                continue
+            meta = entries[tname]
+            rows.append(
+                {
+                    "name": tname,
+                    "kind": meta.get("kind", "DECISION"),
+                    "sha256": meta.get("sha256"),
+                    "bytes": meta.get("bytes"),
+                    "version_seq": meta.get("version_seq", 1),
+                    **({"in_draft": True} if meta.get("in_draft") else {}),
+                }
+            )
+        return {
+            "channel": resolved["channel"],
+            "bundle_id": resolved["bundle_id"],
+            "seq": int(manifest.get("seq", 0)) if isinstance(manifest, dict) else 0,
+            "count": len(rows),
+            "tables": rows,
+        }
 
     # ---- Backup Export / Restore Import & GC ----
 
