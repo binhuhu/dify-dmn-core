@@ -139,8 +139,8 @@ parameters:
     en_US: Expected sequence (CAS)
     zh_Hans: 期望发布序号（乐观锁）
   human_description:
-    en_US: Optional integer sequence guard for PUBLISH; returns 409 BUNDLE_SEQ_STALE if channel advanced.
-    zh_Hans: PUBLISH 可选整数序号乐观锁；通道已前进时返回 409 BUNDLE_SEQ_STALE。
+    en_US: Optional integer sequence guard for PUBLISH / ROLLBACK; returns 409 BUNDLE_SEQ_STALE if channel advanced.
+    zh_Hans: PUBLISH / ROLLBACK 可选整数序号乐观锁；通道已前进时返回 409 BUNDLE_SEQ_STALE。
   llm_description: Optional expected channel sequence number.
 - name: payload_json
   type: any
