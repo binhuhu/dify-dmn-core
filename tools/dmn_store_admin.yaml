@@ -35,6 +35,10 @@ parameters:
     label:
       en_US: GET_BUNDLE (Read Manifest)
       zh_Hans: GET_BUNDLE（读取快照包清单）
+  - value: LIST_TABLES
+    label:
+      en_US: LIST_TABLES (List Policy Tables)
+      zh_Hans: LIST_TABLES（列出策略表清单）
   - value: GET_TABLE
     label:
       en_US: GET_TABLE (Read Policy Table)
